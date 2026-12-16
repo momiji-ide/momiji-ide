@@ -1,5 +1,6 @@
 import { useMemo, useEffect, useRef } from 'react'
-import { marked, Renderer } from 'marked'
+import { marked, Renderer, type Tokens } from 'marked'
+import { sanitizeHtml } from '../../utils/sanitizeHtml'
 
 interface Props {
   content: string
@@ -9,8 +10,14 @@ interface Props {
 // ─── Custom renderer — Momiji-themed HTML ────────────────────────────────────
 const renderer = new Renderer()
 
-renderer.heading = ({ text, depth }: { text: string; depth: number }) => {
+// marked v13+ passes tokens, not pre-rendered strings: inline/block children
+// must be rendered through this.parser, or bold/links/etc. show up raw and
+// tables print "[object Object]". Hence `function`, not arrow, renderers.
+const escAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
+renderer.heading = function (this: Renderer, { tokens, text, depth }: Tokens.Heading) {
   const id = text.toLowerCase().replace(/[^\w]+/g, '-')
+  const inner = this.parser.parseInline(tokens)
   const sizes: Record<number, string> = {
     1: 'font-size:2em;margin:0 0 16px;padding-bottom:10px;border-bottom:2px solid var(--border)',
     2: 'font-size:1.5em;margin:24px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border)',
@@ -19,7 +26,7 @@ renderer.heading = ({ text, depth }: { text: string; depth: number }) => {
     5: 'font-size:0.95em;margin:14px 0 4px',
     6: 'font-size:0.875em;margin:12px 0 4px;color:var(--text-muted)',
   }
-  return `<h${depth} id="${id}" style="${sizes[depth] ?? ''};font-weight:700;color:var(--accent-mauve);line-height:1.3">${text}</h${depth}>\n`
+  return `<h${depth} id="${id}" style="${sizes[depth] ?? ''};font-weight:700;color:var(--accent-mauve);line-height:1.3">${inner}</h${depth}>\n`
 }
 
 renderer.code = ({ text, lang }: { text: string; lang?: string }) => {
@@ -36,34 +43,40 @@ renderer.code = ({ text, lang }: { text: string; lang?: string }) => {
 renderer.codespan = ({ text }: { text: string }) =>
   `<code style="background:var(--bg-surface0);color:var(--accent-green);padding:2px 6px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:0.875em">${text}</code>`
 
-renderer.blockquote = ({ text }: { text: string }) =>
-  `<blockquote style="border-left:3px solid var(--accent-mauve);padding:8px 16px;margin:16px 0;background:var(--bg-surface0);border-radius:0 8px 8px 0;color:var(--text-muted)">${text}</blockquote>\n`
+renderer.blockquote = function (this: Renderer, { tokens }: Tokens.Blockquote) {
+  return `<blockquote style="border-left:3px solid var(--accent-mauve);padding:8px 16px;margin:16px 0;background:var(--bg-surface0);border-radius:0 8px 8px 0;color:var(--text-muted)">${this.parser.parse(tokens)}</blockquote>\n`
+}
 
-renderer.link = ({ href, title, text }: { href: string; title?: string | null; text: string }) =>
-  `<a href="${href}" title="${title ?? ''}" style="color:var(--accent-mauve);text-decoration:underline;text-underline-offset:3px" target="_blank" rel="noopener">${text}</a>`
+renderer.link = function (this: Renderer, { href, title, tokens }: Tokens.Link) {
+  return `<a href="${escAttr(href)}" title="${escAttr(title ?? '')}" style="color:var(--accent-mauve);text-decoration:underline;text-underline-offset:3px" target="_blank" rel="noopener">${this.parser.parseInline(tokens)}</a>`
+}
 
-renderer.image = ({ href, title, text }: { href: string; title?: string | null; text: string }) =>
+renderer.image = ({ href, title, text }: Tokens.Image) =>
   `<figure style="margin:16px 0;text-align:center">
-    <img src="${href}" alt="${text}" title="${title ?? ''}" style="max-width:100%;border-radius:8px;border:1px solid var(--border)">
+    <img src="${escAttr(href)}" alt="${escAttr(text)}" title="${escAttr(title ?? '')}" style="max-width:100%;border-radius:8px;border:1px solid var(--border)">
     ${title ? `<figcaption style="font-size:12px;color:var(--text-muted);margin-top:6px">${title}</figcaption>` : ''}
   </figure>\n`
 
 renderer.hr = () =>
   `<hr style="border:none;border-top:1px solid var(--border);margin:24px 0">\n`
 
-renderer.table = ({ header, rows }: { header: string; rows: string }) =>
-  `<div style="overflow-x:auto;margin:16px 0">
+renderer.table = function (this: Renderer, token: Tokens.Table) {
+  const header = this.tablerow({ text: token.header.map(cell => this.tablecell(cell)).join('') })
+  const rows = token.rows.map(row => this.tablerow({ text: row.map(cell => this.tablecell(cell)).join('') })).join('')
+  return `<div style="overflow-x:auto;margin:16px 0">
     <table style="border-collapse:collapse;width:100%;border:1px solid var(--border);border-radius:8px;overflow:hidden">
       <thead style="background:var(--bg-surface0)">${header}</thead>
       <tbody>${rows}</tbody>
     </table>
   </div>\n`
+}
 
-renderer.tablerow = ({ text }: { text: string }) =>
+renderer.tablerow = ({ text }: Tokens.TableRow) =>
   `<tr style="border-top:1px solid var(--border)">${text}</tr>\n`
 
-renderer.tablecell = ({ text, header, align }: { text: string; header: boolean; align?: string | null }) => {
+renderer.tablecell = function (this: Renderer, { tokens, header, align }: Tokens.TableCell) {
   const style = `padding:8px 14px;text-align:${align ?? 'left'}${header ? ';color:var(--accent-mauve);font-weight:600' : ''}`
+  const text = this.parser.parseInline(tokens)
   return header ? `<th style="${style}">${text}</th>` : `<td style="${style}">${text}</td>`
 }
 
@@ -84,8 +97,9 @@ export function MarkdownPreview({ content, scrollSync }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
 
   const html = useMemo(() => {
-    try { return marked(content) as string }
-    catch { return `<pre>${content}</pre>` }
+    // Markdown may embed raw HTML from an untrusted repo: always sanitize.
+    try { return sanitizeHtml(marked(content) as string) }
+    catch { return sanitizeHtml(`<pre>${content.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>`) }
   }, [content])
 
   const stats = useMemo(() => wordStats(content), [content])

@@ -25,6 +25,29 @@ let mainWindow: BrowserWindow | null = null
 const runningProcesses = new Map<string, ChildProcess>()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const terminals = new Map<string, any>()
+const dirWatchers = new Map<string, fs.FSWatcher>()
+
+// Only web/mail links may leave the app. file:, custom protocols, javascript:
+// etc. could launch local executables, so they are refused.
+function openExternalSafe(url: string): boolean {
+  try {
+    const { protocol } = new URL(url)
+    if (protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:') {
+      shell.openExternal(url)
+      return true
+    }
+  } catch {}
+  console.warn('[Main] Refused to open external URL:', url)
+  return false
+}
+
+// Quote one argument for the shell that spawn({ shell: true }) uses.
+function quoteShellArg(arg: string): string {
+  if (process.platform === 'win32') {
+    return /[\s"&|<>^()%!,;=]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg
+  }
+  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -87,8 +110,17 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    openExternalSafe(details.url)
     return { action: 'deny' }
+  })
+
+  // A link clicked inside rendered content (markdown preview, chat) must never
+  // navigate the app window itself away from the renderer.
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const appUrl = mainWindow?.webContents.getURL() ?? ''
+    if (url.split('#')[0] === appUrl.split('#')[0]) return
+    event.preventDefault()
+    openExternalSafe(url)
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -222,9 +254,13 @@ function setupIpcHandlers(): void {
   })
   ipcMain.handle('fs:watchDir', async (_, dirPath: string) => {
     try {
-      fs.watch(dirPath, { recursive: true }, () => {
+      // One watcher per window: close the previous folder's watcher first.
+      for (const w of dirWatchers.values()) { try { w.close() } catch {} }
+      dirWatchers.clear()
+      const watcher = fs.watch(dirPath, { recursive: true }, () => {
         mainWindow?.webContents.send('fs:dirChanged', dirPath)
       })
+      dirWatchers.set(dirPath, watcher)
       return true
     } catch { return false }
   })
@@ -316,11 +352,16 @@ function setupIpcHandlers(): void {
       }
 
       const workDir = cwd || process.env.USERPROFILE || process.env.HOME || 'C:\\'
+      // Normalize only args that are real absolute paths (fixes mixed slashes
+      // like C:\Temp/foo.py); flags, subcommands and package names pass as-is.
       const normalizedArgs = args.map(a => {
-        const resolved = path.resolve(a)
-        return process.platform === 'win32' ? `"${resolved}"` : resolved
+        const isPath = path.isAbsolute(a) && a.length > 2 && fs.existsSync(a)
+        return quoteShellArg(isPath ? path.normalize(a) : a)
       })
-      const proc = spawn(command, normalizedArgs, {
+      // An interpreter path like "C:\Program Files\Python\python.exe" needs quoting;
+      // a whole command line (no args, e.g. from run_command) must stay unquoted.
+      const exe = /\s/.test(command) && fs.existsSync(command) ? quoteShellArg(command) : command
+      const proc = spawn(exe, normalizedArgs, {
         cwd: workDir,
         shell: true,
         env: { ...process.env }
@@ -492,7 +533,9 @@ function setupIpcHandlers(): void {
   // ─── SQLite Browser ────────────────────────────────────────────────
   ipcMain.handle('db:exec', async (_, dbPath: string, sql: string) => {
     return new Promise((resolve) => {
-      const proc = spawn('sqlite3', [dbPath, '-json', sql], { shell: true })
+      // No shell: the SQL is passed as one argv entry, so spaces, quotes and
+      // shell metacharacters in the query can neither split it nor inject.
+      const proc = spawn('sqlite3', ['-json', dbPath, sql], { shell: false, windowsHide: true })
       let out = '', err = ''
       proc.stdout?.on('data', (d: Buffer) => { out += d.toString() })
       proc.stderr?.on('data', (d: Buffer) => { err += d.toString() })
@@ -505,11 +548,6 @@ function setupIpcHandlers(): void {
         error: 'sqlite3 CLI not found. Install from https://sqlite.org/download.html or via: winget install SQLite.SQLite'
       }))
     })
-  })
-
-  // Shell command (for terminal)
-  ipcMain.handle('process:shell', async (_, id: string, command: string, cwd?: string) => {
-    return ipcMain.emit('process:run', null as any, id, command, [], cwd)
   })
 
   // ─── Terminal (node-pty if available, else child_process fallback) ──
@@ -712,8 +750,14 @@ function setupIpcHandlers(): void {
     } catch (e: any) { return { ok: false, base64: '' } }
   })
 
-  ipcMain.handle('shell:openExternal', async (_, url: string) => {
-    await shell.openExternal(url)
+  ipcMain.handle('shell:openExternal', async (_, url: string) => openExternalSafe(url))
+
+  // Open a local file in its default app. Executable/script types are refused
+  // so a crafted path from rendered content can't launch a program.
+  const BLOCKED_OPEN_EXTS = new Set(['.exe', '.bat', '.cmd', '.com', '.msi', '.ps1', '.vbs', '.js', '.jse', '.wsf', '.scr', '.lnk', '.sh', '.app', '.command', '.jar'])
+  ipcMain.handle('shell:openPath', async (_, filePath: string) => {
+    if (BLOCKED_OPEN_EXTS.has(path.extname(filePath).toLowerCase()) || !fs.existsSync(filePath)) return false
+    return (await shell.openPath(filePath)) === ''
   })
 }
 

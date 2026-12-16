@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { KitsuneLogo } from '../Logo/KitsuneLogo'
-import { PixelKitsune } from './PixelKitsuneView'
+import { KitsuneAvatar, deriveKitsuneState } from './KitsuneAvatar'
 import { useKitsuneChat, quickActions, SLASH_COMMANDS } from './useKitsuneChat'
 import { renderMessage, tryRenderReview, ThinkingIndicator, MessageFooter, DiffViewer, ToolActivityRow, PendingWriteCard, ContextBar } from './chatRender'
 import { ModelSelector } from '../AI/ModelSelector'
@@ -72,7 +72,15 @@ export function KitsuneChatView({ chat, onToggleMemory, showMemory }: KitsuneCha
   const [editText, setEditText] = useState('')
   const [activeView, setActiveView] = useState<'chat' | 'activity'>('chat')
   const toolMsgs = chat.messages.filter(m => m.role === 'tool' && m.tool !== 'thinking')
-  const moodAnim = chat.kitsuneExpr === 'thinking' ? 'work' : chat.kitsuneExpr === 'happy' ? 'celebrate' : 'idle'
+  const lastAssistant = [...chat.messages].reverse().find(m => m.role === 'assistant')
+  const avatarState = deriveKitsuneState({
+    expr: chat.kitsuneExpr,
+    isLoading: chat.isLoading,
+    toolRunning: toolMsgs.some(m => m.toolStatus === 'running'),
+    awaitingApproval: chat.pendingWrites.length > 0,
+    streaming: !!lastAssistant?.streaming && !!lastAssistant.content,
+    lastError: !!lastAssistant && !lastAssistant.streaming && lastAssistant.content.startsWith('❌'),
+  })
 
   if (chat.enabledProviders.length === 0) {
     return (
@@ -165,7 +173,7 @@ export function KitsuneChatView({ chat, onToggleMemory, showMemory }: KitsuneCha
         {activeView === 'activity' ? (
           <>
             <div className="flex items-center gap-3 rounded-lg p-2.5" style={{ background: 'var(--bg-surface0)' }}>
-              <PixelKitsune anim={moodAnim} size={44} float={!chat.isLoading} />
+              <KitsuneAvatar state={avatarState} size={36} />
               <div>
                 <p className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
                   {chat.isLoading ? 'Kitsune is working…' : 'All caught up'}
@@ -205,7 +213,7 @@ export function KitsuneChatView({ chat, onToggleMemory, showMemory }: KitsuneCha
         {chat.messages.length === 0 && (
           <div className="flex flex-col gap-2">
             <div className="flex flex-col items-center py-2" style={{ gap: 6 }}>
-              <PixelKitsune lively size={96} />
+              <KitsuneAvatar state={avatarState} size={80} />
               <p className="text-xs font-semibold" style={{ color: 'var(--accent-mauve)' }}>Hey! I'm Kitsune 🦊</p>
               <p className="text-xs text-center" style={{ color: 'var(--text-muted)', maxWidth: 220 }}>Ask me anything about your code</p>
             </div>
@@ -360,9 +368,9 @@ export function KitsuneChatView({ chat, onToggleMemory, showMemory }: KitsuneCha
           )
         })}
         {chat.pendingWrites.map(w => (
-          <PendingWriteCard key={w.path} path={w.path} content={w.content}
-            onAccept={() => chat.handleWriteDecision(w.path, true)}
-            onReject={() => chat.handleWriteDecision(w.path, false)} />
+          <PendingWriteCard key={w.id} kind={w.kind} path={w.path} content={w.content}
+            onAccept={() => chat.handleWriteDecision(w.id, true)}
+            onReject={() => chat.handleWriteDecision(w.id, false)} />
         ))}
         {chat.composerChanges.length > 0 && !chat.isLoading && (
           <ComposerPanel

@@ -23,11 +23,16 @@ export interface AttachedFolder {
   listing: string
 }
 
+// An agent action waiting for the user's Accept/Reject.
+// kind 'write': path+content; 'delete': path; 'command': content is the command line.
 export interface PendingWrite {
+  id: number
+  kind: 'write' | 'delete' | 'command'
   path: string
   content: string
   resolve: (approved: boolean) => void
 }
+let pendingSeq = 0
 
 let msgId = 0
 const MAX_ITER = 20
@@ -452,22 +457,37 @@ export function useKitsuneChat() {
       return `Written: ${path}`
     }
     return new Promise<string>(resolve => {
+      const id = ++pendingSeq
       setPendingWrites(prev => [...prev, {
-        path, content,
+        id, kind: 'write', path, content,
         resolve: async approved => {
+          setPendingWrites(prev => prev.filter(w => w.id !== id))
           if (approved) {
             await doWrite()
             resolve(`Written: ${path}`)
           } else {
             resolve(`Skipped by user: ${path}`)
           }
-          setPendingWrites(prev => prev.filter(w => w.path !== path))
         }
       }])
     })
   }
-  const handleWriteDecision = (path: string, approved: boolean) => {
-    pendingWrites.find(w => w.path === path)?.resolve(approved)
+  // delete_file / run_command always need an explicit click, even with
+  // auto-approve on: that toggle only covers file writes, which are revertible
+  // from the Composer panel. Deletes and shell commands are not.
+  const requestApproval = (kind: 'delete' | 'command', path: string, content: string): Promise<boolean> =>
+    new Promise<boolean>(resolve => {
+      const id = ++pendingSeq
+      setPendingWrites(prev => [...prev, {
+        id, kind, path, content,
+        resolve: approved => {
+          setPendingWrites(prev => prev.filter(w => w.id !== id))
+          resolve(approved)
+        }
+      }])
+    })
+  const handleWriteDecision = (id: number, approved: boolean) => {
+    pendingWrites.find(w => w.id === id)?.resolve(approved)
   }
 
   const FREE_TOOL_LIMIT = 5
@@ -479,7 +499,11 @@ export function useKitsuneChat() {
     }
     toolCallCount.current++
     const id = addToolMsg(name, args)
-    const result = await executeTool(name, args, workingFolder, { onWriteRequest: requestWrite })
+    const result = await executeTool(name, args, workingFolder, {
+      onWriteRequest: requestWrite,
+      onDeleteRequest: path => requestApproval('delete', path, ''),
+      onCommandRequest: command => requestApproval('command', workingFolder ?? '', command),
+    })
     updateToolMsg(id, result.startsWith('Error') || result.startsWith('Skipped by user') ? 'error' : 'done', result)
     return result
   }
@@ -1040,7 +1064,7 @@ export function useKitsuneChat() {
     window.api.fs.writeFile(activeTab.filePath, nc).then(() => markTabClean(activeTab.id))
   }
 
-  const clearChat = () => { setMessages([]); setContextUsedState(0); setFilesWritten([]); setPendingWrites([]) }
+  const clearChat = () => { setMessages([]); setContextUsedState(0); setFilesWritten([]); pendingWrites.forEach(w => w.resolve(false)); setPendingWrites([]) }
 
   return {
     messages, setMessages, input, setInput, isLoading, kitsuneExpr,

@@ -19,7 +19,7 @@ export function RegexPlayground({ onClose }: Props) {
   const [selected, setSelected] = useState(0)
 
   const { matches, error, highlighted } = useCallback(() => {
-    if (!pattern) return { matches: [], error: '', highlighted: testStr }
+    if (!pattern) return { matches: [], error: '', highlighted: escHtml(testStr) }
     try {
       const rx = new RegExp(pattern, flags.replace(/[^gimsuy]/g, ''))
       const matches: RegExpExecArray[] = []

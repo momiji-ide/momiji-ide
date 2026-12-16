@@ -64,6 +64,11 @@ export type ToolName = typeof CLAUDE_TOOLS[number]['name']
 export interface ToolHooks {
   // Resolves to a result string (e.g. "Written: <path>" or "Skipped by user: <path>")
   onWriteRequest: (path: string, content: string) => Promise<string>
+  // Destructive tools: resolve true only if the user explicitly approved.
+  // The model can be steered by text inside files it reads (prompt injection),
+  // so these must never run on the model's say-so alone.
+  onDeleteRequest: (path: string) => Promise<boolean>
+  onCommandRequest: (command: string) => Promise<boolean>
 }
 
 // Formats a window.api.fs.readDir() tree as an indented 📁/📄 listing.
@@ -134,14 +139,15 @@ export async function executeTool(
 
     } else if (name === 'delete_file') {
       const path = resolvePath(args.path, currentFolder)
-      await window.api.fs.delete(path)
-      return `Deleted: ${path}`
+      if (!(await hooks.onDeleteRequest(path))) return `Skipped by user: delete ${path}`
+      const r = await window.api.fs.delete(path)
+      return r?.success === false ? `Error: ${r.error}` : `Deleted: ${path}`
 
     } else if (name === 'run_command') {
       if (!currentFolder) return 'No folder open — cannot run commands'
-      const cmd = args.command as string
-      const blocked = ['rm -rf /', 'format ', 'del /s', 'shutdown', 'mkfs']
-      if (blocked.some(b => cmd.toLowerCase().includes(b))) return 'Blocked: dangerous command'
+      const cmd = String(args.command ?? '').trim()
+      if (!cmd) return 'Error: empty command'
+      if (!(await hooks.onCommandRequest(cmd))) return `Skipped by user: ${cmd}`
       return new Promise<string>(resolve => {
         const id = `kitsune-cmd-${Date.now()}`
         let output = ''
@@ -152,14 +158,13 @@ export async function executeTool(
           offOut(); offErr(); offExit()
           resolve(output.slice(0, 4000) || `(exit code ${code})`)
         })
-        const isWin = navigator.userAgent.includes('Win')
-        const shell = isWin ? 'cmd' : 'sh'
-        const flag = isWin ? '/c' : '-c'
-        window.api.process.run(id, shell, [flag, cmd], currentFolder).catch(err => {
+        // Whole command line as `command` with no args: the main process runs it
+        // through the platform shell (spawn shell:true) without re-quoting it.
+        window.api.process.run(id, cmd, [], currentFolder).catch(err => {
           offOut(); offErr(); offExit()
           resolve(`Error: ${err}`)
         })
-        setTimeout(() => { offOut(); offErr(); offExit(); resolve(output.slice(0, 4000) || '(timeout after 30s)') }, 30000)
+        setTimeout(() => { offOut(); offErr(); offExit(); window.api.process.kill(id).catch(() => {}); resolve(output.slice(0, 4000) || '(timeout after 30s — process stopped)') }, 30000)
       })
     }
 

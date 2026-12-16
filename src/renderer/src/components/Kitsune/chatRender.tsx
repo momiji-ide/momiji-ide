@@ -159,7 +159,7 @@ export function ToolActivityRow({ tool, args, status, result }: { tool: string; 
   const statusIcon = status === 'running' ? '⏳' : status === 'error' ? '⚠️' : '✓'
   const statusColor = status === 'running' ? 'var(--accent-yellow)' : status === 'error' ? 'var(--accent-red)' : 'var(--accent-green)'
   return (
-    <div className="rounded-lg overflow-hidden self-start max-w-full" style={{ background: 'var(--bg-surface0)', border: '1px solid var(--border)' }}>
+    <div className="rounded-lg overflow-hidden flex-shrink-0 self-start max-w-full" style={{ background: 'var(--bg-surface0)', border: '1px solid var(--border)' }}>
       <button onClick={() => setOpen(o => !o)} className="flex items-center gap-1.5 px-2 py-1 text-xs w-full text-left" style={{ color: 'var(--text-muted)' }}>
         <span className={status === 'running' ? 'animate-pulse' : ''}>{TOOL_ICONS[tool] ?? '🔧'}</span>
         <span className="font-mono" style={{ color: 'var(--accent-mauve)' }}>{TOOL_LABELS[tool] ?? tool}</span>
@@ -174,22 +174,39 @@ export function ToolActivityRow({ tool, args, status, result }: { tool: string; 
 }
 
 // ─── Pending write approval card ───────────────────────────────────────────────
-export function PendingWriteCard({ path, content, onAccept, onReject }: { path: string; content: string; onAccept: () => void; onReject: () => void }) {
-  const [open, setOpen] = useState(false)
-  const lines = content.split('\n').length
+export function PendingWriteCard({ kind = 'write', path, content, onAccept, onReject }: {
+  kind?: 'write' | 'delete' | 'command'; path: string; content: string; onAccept: () => void; onReject: () => void
+}) {
+  const [open, setOpen] = useState(kind !== 'write')
+  const isWrite = kind === 'write'
+  const danger = !isWrite
+  const icon = kind === 'command' ? '💻' : kind === 'delete' ? '🗑️' : '✏️'
+  const title = kind === 'command' ? 'Kitsune wants to run a command' : kind === 'delete' ? 'Kitsune wants to delete' : path
+  const meta = isWrite ? `· ${content.split('\n').length} lines` : kind === 'command' ? `in ${path}` : ''
+  const body = kind === 'delete' ? path : content
   return (
-    <div className="rounded-lg overflow-hidden self-start max-w-full w-full" style={{ background: 'var(--bg-surface0)', border: '1px solid var(--accent-mauve)55' }}>
+    <div className="rounded-lg overflow-hidden flex-shrink-0 self-start max-w-full w-full"
+      style={{ background: 'var(--bg-surface0)', border: `1px solid ${danger ? 'var(--accent-red)' : 'var(--accent-mauve)'}55` }}>
       <button onClick={() => setOpen(o => !o)} className="flex items-center gap-1.5 px-2 py-1.5 text-xs w-full text-left">
-        <span>✏️</span>
-        <span className="font-mono truncate" style={{ color: 'var(--accent-mauve)' }}>{path}</span>
-        <span style={{ color: 'var(--text-subtle)', fontSize: 10 }}>· {lines} lines</span>
+        <span>{icon}</span>
+        <span className="font-mono truncate" style={{ color: danger ? 'var(--accent-red)' : 'var(--accent-mauve)' }}>{title}</span>
+        {meta && <span className="truncate" style={{ color: 'var(--text-subtle)', fontSize: 10 }}>{meta}</span>}
         <span className="ml-auto" style={{ color: 'var(--text-subtle)', fontSize: 10 }}>{open ? '▲' : '▼'}</span>
       </button>
       {open && (
-        <pre className="px-2 pb-2 text-xs overflow-x-auto" style={{ color: 'var(--accent-green)', fontFamily: 'monospace', whiteSpace: 'pre', margin: 0, maxHeight: 240, overflowY: 'auto' }}>{content}</pre>
+        <pre className="px-2 pb-2 text-xs overflow-x-auto"
+          style={{ color: danger ? 'var(--text)' : 'var(--accent-green)', fontFamily: 'monospace', whiteSpace: isWrite ? 'pre' : 'pre-wrap', margin: 0, maxHeight: 240, overflowY: 'auto' }}>{body}</pre>
+      )}
+      {danger && (
+        <div className="px-2 pb-1.5" style={{ color: 'var(--text-subtle)', fontSize: 10 }}>
+          Check this yourself before allowing. Text inside project files can steer the AI.
+        </div>
       )}
       <div className="flex gap-2 px-2 pb-2">
-        <button onClick={onAccept} className="flex-1 py-1 rounded text-xs font-semibold" style={{ background: 'var(--accent-green)', color: 'var(--bg-base)' }}>✓ Accept</button>
+        <button onClick={onAccept} className="flex-1 py-1 rounded text-xs font-semibold"
+          style={{ background: danger ? 'var(--accent-red)' : 'var(--accent-green)', color: 'var(--bg-base)' }}>
+          {kind === 'command' ? '▶ Run' : kind === 'delete' ? '🗑️ Delete' : '✓ Accept'}
+        </button>
         <button onClick={onReject} className="flex-1 py-1 rounded text-xs" style={{ background: 'var(--bg-surface1)', color: 'var(--text-muted)', border: '1px solid var(--border)' }}>✕ Reject</button>
       </div>
     </div>

@@ -67,7 +67,7 @@ export function PdfViewer({ filePath }: { filePath: string }) {
 
         {/* open externally */}
         <button
-          onClick={() => window.api.shell?.openExternal(`file://${filePath}`)}
+          onClick={() => window.api.shell?.openPath(filePath)}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs transition-colors"
           style={{
             background: 'var(--bg-surface1)',
