@@ -3,7 +3,6 @@ import { useAppStore } from '../../store/appStore'
 import { MomijiLogo } from '../Logo/MomijiLogo'
 import { toast } from '../../utils/toast'
 
-const CHECKOUT_URL = 'https://momiji-ide.lemonsqueezy.com/checkout/buy/495febcd-8f43-44cc-9fab-7cd2896874a5'
 
 interface Props {
   onCommandPalette: () => void
@@ -51,13 +50,11 @@ export function TitleBar({ onCommandPalette }: Props) {
         <MomijiLogo size={18} />
         <span className="brand-text">MOMIJI</span>
         {licenseTier === 'free' ? (
-          <button
-            onClick={() => window.open(CHECKOUT_URL, '_blank')}
-            className="no-drag text-xs px-1.5 py-0.5 rounded-full font-bold"
-            style={{ background: 'var(--bg-surface0)', color: 'var(--text-subtle)', border: '1px solid var(--border)', fontSize: 9, cursor: 'pointer' }}
-            title="Upgrade to Pro">
+          <span
+            className="text-xs px-1.5 py-0.5 rounded-full font-bold"
+            style={{ background: 'var(--bg-surface0)', color: 'var(--text-subtle)', border: '1px solid var(--border)', fontSize: 9 }}>
             Free
-          </button>
+          </span>
         ) : (
           <span className="text-xs px-1.5 py-0.5 rounded-full font-bold"
             style={{

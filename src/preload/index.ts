@@ -110,7 +110,8 @@ const api = {
     readText: () => clipboard.readText(),
   },
   shell: {
-    openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
+    openExternal: (url: string): Promise<boolean> => ipcRenderer.invoke('shell:openExternal', url),
+    openPath: (filePath: string): Promise<boolean> => ipcRenderer.invoke('shell:openPath', filePath),
   },
   terminal: {
     create: (id: string, cwd?: string) => ipcRenderer.invoke('terminal:create', id, cwd),

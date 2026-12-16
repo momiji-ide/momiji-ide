@@ -360,9 +360,9 @@ export function KitsuneChatView({ chat, onToggleMemory, showMemory }: KitsuneCha
           )
         })}
         {chat.pendingWrites.map(w => (
-          <PendingWriteCard key={w.path} path={w.path} content={w.content}
-            onAccept={() => chat.handleWriteDecision(w.path, true)}
-            onReject={() => chat.handleWriteDecision(w.path, false)} />
+          <PendingWriteCard key={w.id} kind={w.kind} path={w.path} content={w.content}
+            onAccept={() => chat.handleWriteDecision(w.id, true)}
+            onReject={() => chat.handleWriteDecision(w.id, false)} />
         ))}
         {chat.composerChanges.length > 0 && !chat.isLoading && (
           <ComposerPanel

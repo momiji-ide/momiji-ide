@@ -1,5 +1,6 @@
 import { useMemo, useEffect, useRef } from 'react'
 import { marked, Renderer } from 'marked'
+import { sanitizeHtml } from '../../utils/sanitizeHtml'
 
 interface Props {
   content: string
@@ -84,8 +85,9 @@ export function MarkdownPreview({ content, scrollSync }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
 
   const html = useMemo(() => {
-    try { return marked(content) as string }
-    catch { return `<pre>${content}</pre>` }
+    // Markdown may embed raw HTML from an untrusted repo: always sanitize.
+    try { return sanitizeHtml(marked(content) as string) }
+    catch { return sanitizeHtml(`<pre>${content.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>`) }
   }, [content])
 
   const stats = useMemo(() => wordStats(content), [content])

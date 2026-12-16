@@ -8,7 +8,7 @@ This document is for any AI coding agent (Antigravity, Claude Code, Cursor, Copi
 
 ## 0. About this project
 
-**Momiji IDE** is an Electron-based desktop code editor with a built-in AI assistant called **Kitsune** 🦊. It is owned and maintained by a solo developer. Current version: **v1.3.1**.
+**Momiji IDE** is an Electron-based desktop code editor with a built-in AI assistant called **Kitsune** 🦊. It is owned and maintained by a solo developer. Current version: **v1.3.3** (always check `package.json`, this line can lag).
 
 It's not a generic VS Code clone — it has three opinionated "creative coding" surfaces that share state:
 
@@ -16,7 +16,7 @@ It's not a generic VS Code clone — it has three opinionated "creative coding" 
 - **Block Editor** (Blockly) — visual block coding with bidirectional sync to JS/Python text code. Default mode is `code-primary`.
 - **Flow Editor** (React Flow) — node-graph visual programming that generates JS/Python.
 
-Plus: Kitsune AI (multi-provider), Algorithm Animator, Quest/learning system, Creative Hub playground, license-gated Pro tier.
+Plus: Kitsune AI (multi-provider, agentic tools with approval), Algorithm Animator, Quest/learning system, Creative Hub playground, Robot simulator + Micro:bit/Arduino export. **All features are free** since 2026-06-28 (see §1.7).
 
 ---
 
@@ -96,15 +96,23 @@ This app uses `window.dispatchEvent(new CustomEvent(...))` for cross-tree commun
 
 Always add the matching `removeEventListener` in the effect cleanup. Memory leaks here are silent.
 
-### 1.7 License tier is the monetization gate
+### 1.7 Everything is free — licensing code is dormant
 
-The fields `licenseKey`, `licenseTier` (`'free' | 'pro' | 'studio'`), `licenseExpiry` in the Zustand store gate Pro features. Activation calls Lemon Squeezy directly from the renderer (no backend server). Checkout URL is hardcoded:
+Since commit `263b77d` (2026-06-28) **all features are free for everyone**. `isPro` is hardcoded `true` in `useKitsuneChat.ts`, `canAccess()` in `ModelSelector.tsx` returns `true`, and the website shows a single "Free Forever" card.
 
-```
-https://momiji-ide.lemonsqueezy.com/checkout/buy/495febcd-8f43-44cc-9fab-7cd2896874a5
-```
+The license fields (`licenseKey`, `licenseTier`, `licenseExpiry`) and `activateLicense()` (Lemon Squeezy validation) still exist in the store, and `LicensePanel.tsx` still exists but is **not mounted anywhere**. They are kept so a paid tier could return without a store migration.
 
-The `ModelSelector` and `LicensePanel` read `licenseTier` to decide what to lock. **Do not** add a feature gate without going through this field — never check, say, `process.env` or a hardcoded boolean.
+- **Do not** add a new paywall, upgrade button, or checkout link unless the owner explicitly asks for it.
+- If a paid tier comes back, gate it only through `licenseTier`, never `process.env` or a hardcoded boolean, and enforce `licenseExpiry` (it is currently stored but never checked).
+
+### 1.8 Security — the renderer can run programs
+
+The renderer has `window.api` with `fs.*` and `process.run`. That means **any script execution in the renderer is code execution on the user's machine**, not a harmless web XSS. Momiji opens arbitrary repos, so treat file contents as hostile.
+
+1. **Never put untrusted HTML into the DOM unsanitized.** Anything derived from file contents, AI output or network responses that goes through `dangerouslySetInnerHTML` / `innerHTML` must pass `sanitizeHtml()` (`utils/sanitizeHtml.ts`, allowlist-based) or be fully escaped. `MarkdownPreview` uses it.
+2. **AI tools that destroy or execute need an explicit click.** In `agentTools.ts`, `delete_file` and `run_command` go through `hooks.onDeleteRequest` / `onCommandRequest`, which show an approval card. The auto-approve toggle covers **only** `write_file` (revertible via Composer). Text inside files the AI reads can steer it (prompt injection), so never let a new destructive tool skip approval, and never rely on a string blocklist.
+3. **External URLs go through `openExternalSafe()`** in `main/index.ts` (http/https/mailto only). Local files open via `shell:openPath`, which refuses executable extensions. `will-navigate` is blocked so links in rendered content can't replace the app page.
+4. **Don't pass user/AI text to `spawn(..., { shell: true })` as concatenated args.** Use `shell: false` with an argv array where possible (see `db:exec`), or `quoteShellArg()` in main.
 
 ---
 
@@ -156,7 +164,7 @@ All colors come from CSS variables defined in `src/renderer/src/index.css` (or e
 ### 3.3 Component patterns
 
 - Functional components with hooks only. No class components.
-- Toast feedback for every user action — `import { toast } from '../../utils/toast'` and call `toast.success/info/warning/error(...)`. Don't use `alert()`, `confirm()`, or `prompt()`.
+- Toast feedback for every user action — `import { toast } from '../../utils/toast'` and call `toast.success/info/warning/error(...)`. Don't use `alert()`, `confirm()`, or `prompt()`. (Known leftovers still using `confirm()`: GitPanel, QuestPanel, LicensePanel. Replace them when you touch those files.)
 - Icon convention: emoji in UI is encouraged (the app has a friendly, mascot-driven personality). Logo is `🦊` (fox). Run is `▶`. Stop is `■`. Templates is `📋`. Settings is `⚙️`.
 - Buttons use `var(--accent-mauve)` for primary actions, `var(--bg-surface0)` for secondary, `var(--accent-green)` for Run, `var(--accent-red)` for Stop.
 
@@ -210,7 +218,7 @@ src/renderer/src/
     ├── Playground/               — Canvas, Colors, Easing, Shader, Sprite slicer (CreativeHub)
     ├── Settings/                 — AISettings, LicensePanel, SettingsPanel
     ├── Sidebar/                  — File tree, search, debug, git, todo/quests
-    ├── TitleBar/                 — Window controls + license tier badge
+    ├── TitleBar/                 — Window controls + tier badge (always "Free" now)
     └── Todo/                     — Quest system (gamified learning)
 
 src/main/index.ts                 — Electron main, IPC handlers
@@ -227,8 +235,9 @@ Local component state stays local. Don't lift state to Zustand unless multiple u
 
 ```
 settings, aiProviders, customAgents, sidebarWidth, showSidebar,
-bottomPanelHeight, currentFolder, recentFolders,
-licenseKey, licenseTier, licenseExpiry
+showSecondarySidebar, bottomPanelHeight, currentFolder, recentFolders,
+licenseKey, licenseTier, licenseExpiry,
+usageHistory, kitsuneSessions, activeKitsuneSessionId
 ```
 
 If you add new "user preferences", add them to partialize. If you add transient state (like a loading flag), don't.
@@ -301,6 +310,10 @@ await window.api.process.run('runner-main', command, [tmpPath], currentFolder ??
 
 Don't bypass the event dispatch — the OutputPanel and Kitsune error-explainer key off it.
 
+How `process:run` treats arguments (main process, `shell: true`):
+- Each arg is quoted for the platform shell by `quoteShellArg()`. Only args that are **existing absolute paths** are `path.normalize`d (fixes `C:\Temp/foo.py`). Flags, subcommands and package names pass through untouched.
+- To run a whole command line (e.g. `npm run dev && echo ok`), pass it as `command` with `args: []`. It goes to the shell unquoted.
+
 ### 5.6 Commit messages
 
 Style: `<type>: short imperative summary` then blank line, then body. Types observed: `feat`, `fix`, `chore`, `docs`. Body is bullet points or short paragraphs explaining **why**, not just what.
@@ -336,6 +349,9 @@ Co-Authored-By: <Agent Name> <noreply@example.com>
 | Renaming the Zustand store key | Users lost all settings on update | Never rename `'momiji-store'` |
 | Tagging before bumping `package.json` version | v1.3.1 release shipped with installer named `1.3.0.exe` → auto-update broken | Bump → commit → push → THEN tag |
 | Omitting `latest*.yml` from CI upload glob | Auto-updater couldn't find new versions even though releases existed | Keep `latest.yml`, `latest-mac.yml`, `latest-linux.yml` in `release.yml` upload patterns |
+| `path.resolve()` on every `process:run` arg | `npm install x` became `npm "C:\proj\install" ...`; NPM Scripts, Package Manager, Scaffold, Go/Cargo runner and AI `run_command` were broken for 9 days | Normalize only args that are existing absolute paths, quote with `quoteShellArg()` |
+| Rendering `marked()` output with `dangerouslySetInnerHTML` | Opening a README with `<img onerror>` could call `window.api.process.run` | `sanitizeHtml()` first (§1.8) |
+| AI tool that deletes/executes without approval | A prompt-injected file could make Kitsune delete files or run shell commands | Approval card via `ToolHooks` (§1.8) |
 | Using `--publish never` without uploading YAML | Same as above — metadata files never reach the Release | Either `--publish always` + `GH_TOKEN`, OR `--publish never` + manual YAML upload |
 
 ---
@@ -455,11 +471,10 @@ User wants to position the Block Editor as a STEM-learning tool for kids, includ
 - **Quest System** (`components/Todo/QuestPanel.tsx`) — 14 quests, 4 tracks, level/XP system. Adding a robotics track here would be the most natural integration point.
 - **Advanced templates** for both BlockEditor and FlowEditor — recent batch added FizzBuzz, Dice Roll, Temp Converter, Player Movement, Grade Calculator, Fibonacci. More templates welcome; follow the existing programmatic build pattern (see §5.2).
 
-### 11.3 Monetization (live but evolving)
+### 11.3 Monetization (paused — everything free)
 
-- The Free/Pro/Studio tier system is **live** (Lemon Squeezy). License validation calls LS directly from the renderer — see §1.7.
-- **Future:** a thin backend proxy for license validation would let us add server-side feature gates (e.g., cloud sync, team workspaces) without bundling them into the desktop binary. Don't build it speculatively — wait until there's a Studio-tier feature that actually needs it.
-- The `ModelSelector` (`components/AI/ModelSelector.tsx`) is the gate UI — 🔒 icons + "Upgrade" badges read from `licenseTier`.
+- Paid tiers were removed on 2026-06-28 (see §1.7). The Lemon Squeezy code is dormant, not deleted.
+- **Future:** if paid tiers return, a thin backend proxy for license validation would allow server-side gates (cloud sync, team workspaces). Don't build it speculatively.
 
 ### 11.4 Known gaps / nice-to-haves
 
@@ -503,14 +518,15 @@ Format: `YYYY-MM-DD | <agent name> | <one-line summary> | <sections touched>`
 2026-05-25 | Claude Opus 4.8 | Flowchart goes global — brace parser now handles all C-family langs (Java/C/C++/C#/Go/Rust/PHP/Swift/Kotlin/Dart) not just JS. readHeader is newline+semicolon aware (Go no-paren for-loops, Swift/Kotlin no-semicolon), isFlowchartSupported() helper gates the toolbar button. Verified Java/Go/Rust/C++ output | codeToFlowchart.ts, CodeFlowchart.tsx, CodeEditor.tsx, EditorToolbar.tsx
 2026-05-25 | Claude Opus 4.8 | Kitsune Creative — prompt → shader in ShaderPlayground. Natural-language prompt bar calls callKitsune() with a strict WebGL1 GLSL system prompt, strips fences, compiles live. Iterate chips ("make it faster", "add glow") feed the current shader back for compounding edits. First slice of the AI-native creative loop | ShaderPlayground.tsx
 2026-06-12 | Claude Opus 4.8 | Kitsune Command Center — full-panel agentic UI ('den' ActivityBarItem). Office scene w/ weather windows (clear/rain/snow/night, auto-cycle), chibi sprite agents (kitsune_chibi_mega_sheet.png via kitsuneSheet.ts normalized frame rects) walk den→desk, work/celebrate/angry anims; dispatch wired to callKitsune() w/ per-agent personas on active tab, demo fallback when no provider; NL command routing; results panel w/ expand+copy. Welcome screen: Claude-Desktop-style activity tiles (greeting, last project, Command Center, what's new) | kitsuneSheet.ts, KitsuneCommandCenter.tsx, Sidebar.tsx, App.tsx, ActivityBar.tsx, types, CodeEditor.tsx
+2026-06-12 | Claude Opus 4.8 | Kitsune sprites → true pixel art. Extracted per-frame pixel data from kitsune_chibi_pixel_*.png (dedicated pixel sheets) via a Python+Pillow+scipy pipeline (connected-component frame segmentation → downsample 48px → median-cut 20-colour quantize) baked into kitsunePixels.ts. pixelKitsune.ts renders from that data (no PNG at runtime, no white-bg/crop issues). Command Center + welcome screen use it; welcome character now small+animated (PixelKitsune.tsx) so the activity overview isn't covered. CC strings i18n'd (cc_* keys, en/id/ja). Removed dead kitsuneSheet.ts | kitsunePixels.ts, pixelKitsune.ts, PixelKitsune.tsx, KitsuneCommandCenter.tsx, CodeEditor.tsx, i18n.ts
 ```
 
-2026-06-12 | Claude Opus 4.8 | Kitsune sprites → true pixel art. Extracted per-frame pixel data from kitsune_chibi_pixel_*.png (dedicated pixel sheets) via a Python+Pillow+scipy pipeline (connected-component frame segmentation → downsample 48px → median-cut 20-colour quantize) baked into kitsunePixels.ts. pixelKitsune.ts renders from that data (no PNG at runtime, no white-bg/crop issues). Command Center + welcome screen use it; welcome character now small+animated (PixelKitsune.tsx) so the activity overview isn't covered. CC strings i18n'd (cc_* keys, en/id/ja). Removed dead kitsuneSheet.ts | kitsunePixels.ts, pixelKitsune.ts, PixelKitsune.tsx, KitsuneCommandCenter.tsx, CodeEditor.tsx, i18n.ts
-
-> **Pixel sprite note:** the kitsune pixel frames in `kitsunePixels.ts` are AUTO-GENERATED (baked char-grid + palette) from `assets/sprites/kitsune_chibi_pixel_*.png`. To change poses/animations, re-run the extraction pipeline (connected-component segmentation → downsample → median-cut quantize) against those source PNGs and overwrite `kitsunePixels.ts`. Don't hand-edit the generated grids. `drawPixelKitsune()` / `<PixelKitsune>` render from this data; nothing loads the PNGs at runtime. The PNG has a WHITE background — `removeWhiteBackground()` flood-fills transparency from the borders at load (preserves whites inside the character). Don't replace it with naive chroma-key: the character has white hair.
+> **Pixel sprite note:** the kitsune pixel frames in `kitsunePixels.ts` are AUTO-GENERATED (baked char-grid + palette) from `assets/sprites/kitsune_chibi_pixel_*.png`. To change poses/animations, re-run the extraction pipeline (connected-component segmentation → downsample → median-cut quantize) against those source PNGs and overwrite `kitsunePixels.ts`. Don't hand-edit the generated grids. `drawPixelKitsune()` / `<PixelKitsune>` render from this data; nothing loads the PNGs at runtime. If you ever need to re-extract: the source PNGs have a WHITE background, so flood-fill transparency from the borders (preserves whites inside the character). Don't use naive chroma-key: the character has white hair. (`kitsuneSheet.ts` / `removeWhiteBackground()` from an older iteration no longer exist.)
 
 ```
 2026-06-12 | Claude Opus 4.8 | Sprite transparency (border flood-fill), welcome tiles overlap fix (in-flow + marginBottom:auto), usage stats overview (usageStats.ts local-only, hooked in callKitsune + App mount, stat cards + 12-week heatmap), i18n for welcome + Command Center (ws_*/cc_* keys, EN/ID/JA) | kitsuneSheet.ts, usageStats.ts, callKitsune.ts, i18n.ts, CodeEditor.tsx, KitsuneCommandCenter.tsx
+2026-06-13..30 | (backfilled, not logged at the time) | v1.3.2 → v1.3.3. Command Center REMOVED (6448150), replaced by Claude-Code-style agentic chat panel. Monetization: model-gating → feature-gating $15/mo (7a1cfcb) → everything free (263b77d). Added usage dashboard, slash commands, CSV viewer, Composer multi-file diff review, Ctrl+K inline edit, @file mentions, AI run_command tool, inline diff gutter | §0, §1.7
+2026-12-16 | Claude Opus 5.5 | Security pass: sanitizeHtml for markdown preview, approval cards for AI delete_file/run_command, openExternalSafe + will-navigate guard + shell:openPath, db:exec without shell, fixed process:run arg mangling (path.resolve on all args), fs:watchDir watcher leak, removed dead process:shell handler and Free-badge checkout link. AGENTS.md brought up to date | §0, §1.7, §1.8 (new), §3.3, §4.3, §5.5, §6, sprite note
 ```
 
 > **AI strategy note (decided 2026-05-25):** Momiji is **AI-native by design, BYOK-first**. AI is woven into creative tools (shader gen, future canvas/color gen) but always runs on the *user's* API key via `callKitsune()` — the app never bears inference cost. A hosted "Momiji AI" managed-key tier is a *future* Pro/Studio convenience (like Cursor / JetBrains AI Assistant), to be built only once there's revenue to justify the backend. Do NOT bundle a local model or add a hosted proxy speculatively.
