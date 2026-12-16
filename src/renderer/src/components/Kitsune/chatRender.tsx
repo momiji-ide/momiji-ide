@@ -159,7 +159,7 @@ export function ToolActivityRow({ tool, args, status, result }: { tool: string; 
   const statusIcon = status === 'running' ? '⏳' : status === 'error' ? '⚠️' : '✓'
   const statusColor = status === 'running' ? 'var(--accent-yellow)' : status === 'error' ? 'var(--accent-red)' : 'var(--accent-green)'
   return (
-    <div className="rounded-lg overflow-hidden self-start max-w-full" style={{ background: 'var(--bg-surface0)', border: '1px solid var(--border)' }}>
+    <div className="rounded-lg overflow-hidden flex-shrink-0 self-start max-w-full" style={{ background: 'var(--bg-surface0)', border: '1px solid var(--border)' }}>
       <button onClick={() => setOpen(o => !o)} className="flex items-center gap-1.5 px-2 py-1 text-xs w-full text-left" style={{ color: 'var(--text-muted)' }}>
         <span className={status === 'running' ? 'animate-pulse' : ''}>{TOOL_ICONS[tool] ?? '🔧'}</span>
         <span className="font-mono" style={{ color: 'var(--accent-mauve)' }}>{TOOL_LABELS[tool] ?? tool}</span>
@@ -185,7 +185,7 @@ export function PendingWriteCard({ kind = 'write', path, content, onAccept, onRe
   const meta = isWrite ? `· ${content.split('\n').length} lines` : kind === 'command' ? `in ${path}` : ''
   const body = kind === 'delete' ? path : content
   return (
-    <div className="rounded-lg overflow-hidden self-start max-w-full w-full"
+    <div className="rounded-lg overflow-hidden flex-shrink-0 self-start max-w-full w-full"
       style={{ background: 'var(--bg-surface0)', border: `1px solid ${danger ? 'var(--accent-red)' : 'var(--accent-mauve)'}55` }}>
       <button onClick={() => setOpen(o => !o)} className="flex items-center gap-1.5 px-2 py-1.5 text-xs w-full text-left">
         <span>{icon}</span>
