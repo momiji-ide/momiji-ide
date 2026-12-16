@@ -13,7 +13,7 @@ import { InlineEditPopup } from './InlineEditPopup'
 import { PdfViewer, isPdfFile } from './PdfViewer'
 import { MomijiLogo } from '../Logo/MomijiLogo'
 import { KitsuneLogo } from '../Logo/KitsuneLogo'
-import { PixelKitsune } from '../Kitsune/PixelKitsuneView'
+import { KitsuneAvatar, useAppKitsuneState } from '../Kitsune/KitsuneAvatar'
 import { UsagePanel }  from '../Settings/UsagePanel'
 import { FileIcon } from '../Sidebar/FileIcon'
 import { ColorPickerPopup, findColorsInLine } from './ColorPicker'
@@ -1029,6 +1029,7 @@ export function addRecentFolder(folderPath: string) {
 
 function WelcomeScreen() {
   const { setActivePanel, recentFolders } = useAppStore()
+  const kitsuneState = useAppKitsuneState()
 
   const openFolder = async (folderPath?: string) => {
     const { setCurrentFolder, setFileTree } = useAppStore.getState()
@@ -1198,7 +1199,7 @@ function WelcomeScreen() {
           }} />
         </div>
 
-        {/* Kitsune character — lively animated pixel sprite with soft glow + shadow */}
+        {/* Kitsune character — video-loop avatar reacting to app events, soft warm glow behind */}
         <div className="flex items-end justify-center relative" style={{ height: 220, zIndex: 1, marginBottom: 20 }}>
           {/* soft warm glow behind */}
           <div style={{
@@ -1206,13 +1207,7 @@ function WelcomeScreen() {
             width: 240, height: 180, pointerEvents: 'none',
             background: 'radial-gradient(ellipse 50% 60% at 50% 100%, rgba(249,115,22,0.18) 0%, transparent 70%)',
           }} />
-          {/* foot shadow */}
-          <div style={{
-            position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)',
-            width: 80, height: 12, borderRadius: '50%',
-            background: 'rgba(0,0,0,0.35)', filter: 'blur(3px)', pointerEvents: 'none'
-          }} />
-          <PixelKitsune lively size={180} />
+          <KitsuneAvatar state={kitsuneState} size={168} softEdges />
         </div>
       </div>
 

@@ -71,11 +71,16 @@ export function KitsuneAvatar({
   state = 'idle',
   size = 160,
   className,
+  softEdges = false,
 }: {
   state?: KitsuneState
   size?: number
   className?: string
+  // Fade the loop's purple frame into the page instead of showing a card.
+  // For large, free-standing placements (welcome screen).
+  softEdges?: boolean
 }) {
+  const edgeMask = 'radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%)'
   const reducedMotion = usePrefersReducedMotion()
   const videoRefs = useRef<Partial<Record<KitsuneState, HTMLVideoElement | null>>>({})
 
@@ -116,6 +121,7 @@ export function KitsuneAvatar({
         overflow: 'hidden',
         borderRadius: Math.max(8, size * 0.14),
         background: LOOP_BG,
+        ...(softEdges ? { maskImage: edgeMask, WebkitMaskImage: edgeMask } : {}),
       }}
     >
       {STATES.map(s => (
@@ -142,6 +148,55 @@ export function KitsuneAvatar({
       ))}
     </div>
   )
+}
+
+// App-wide avatar state for places with no chat hook of their own (welcome
+// screen). Follows the same `kitsune:avatar` CustomEvent the activity-bar
+// widget listens to — { state: 'idle'|'thinking'|'success'|'error'|'proactive',
+// duration? } — and drifts to `tired` after a long quiet stretch.
+const EVENT_TO_STATE: Record<string, KitsuneState> = {
+  idle: 'idle', proactive: 'idle', thinking: 'thinking', success: 'celebrate', error: 'confused',
+}
+const TIRED_AFTER_MS = 2 * 60 * 1000
+
+export function useAppKitsuneState(): KitsuneState {
+  const [state, setState] = useState<KitsuneState>('idle')
+  useEffect(() => {
+    let revertTimer: number | undefined
+    let tiredTimer: number | undefined
+    const armTired = () => {
+      window.clearTimeout(tiredTimer)
+      tiredTimer = window.setTimeout(() => setState('tired'), TIRED_AFTER_MS)
+    }
+    const onAvatar = (e: Event) => {
+      const { state: s, duration } = ((e as CustomEvent).detail ?? {}) as { state?: string; duration?: number }
+      const next = EVENT_TO_STATE[s ?? ''] ?? 'idle'
+      setState(next)
+      window.clearTimeout(revertTimer)
+      // celebrate/confused are short beats: fall back to idle even when the
+      // sender gave no duration, so the welcome screen never sticks on them.
+      const hold = duration ?? (next === 'celebrate' || next === 'confused' ? 4000 : undefined)
+      if (hold) revertTimer = window.setTimeout(() => setState('idle'), hold)
+      armTired()
+    }
+    // Any user input wakes her up again.
+    const onActivity = () => {
+      setState(prev => (prev === 'tired' ? 'idle' : prev))
+      armTired()
+    }
+    window.addEventListener('kitsune:avatar', onAvatar)
+    window.addEventListener('keydown', onActivity)
+    window.addEventListener('pointerdown', onActivity)
+    armTired()
+    return () => {
+      window.removeEventListener('kitsune:avatar', onAvatar)
+      window.removeEventListener('keydown', onActivity)
+      window.removeEventListener('pointerdown', onActivity)
+      window.clearTimeout(revertTimer)
+      window.clearTimeout(tiredTimer)
+    }
+  }, [])
+  return state
 }
 
 // Map the signals useKitsuneChat already exposes onto an avatar state.
